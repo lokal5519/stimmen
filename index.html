@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Stimmgerät</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#111;color:#eee;font-family:-apple-system,sans-serif;text-align:center;padding:16px;box-sizing:border-box}
+#note{font-size:90px;font-weight:700;line-height:1.1}
+#info{font-size:20px;min-height:28px;color:#aaa}
+#bar{position:relative;width:100%;max-width:340px;height:60px;margin:24px 0;border-bottom:2px solid #555}
+#mid{position:absolute;left:50%;top:0;width:2px;height:60px;background:#555}
+#needle{position:absolute;left:50%;top:0;width:6px;height:60px;margin-left:-3px;background:#eee;border-radius:3px;transition:left .12s}
+button,input{font-size:20px;border-radius:12px;border:0;padding:14px 24px}
+input{width:80px;padding:8px;text-align:center}
+select{font-size:20px;border-radius:12px;padding:10px}
+#strings svg{width:260px;max-width:100%;margin:8px 0}
+#strings g{cursor:pointer}#strings line{stroke:#bbb}#strings circle{fill:#333}#strings text{fill:#eee;font-size:13px;text-anchor:middle}
+#strings .sel line{stroke:#fa0}#strings .sel circle{fill:#fa0}#strings .sel text{fill:#000}
+#sens{width:200px;padding:0;vertical-align:middle}meter{width:260px;height:14px}
+.ok{color:#3d3}.ok #needle{background:#3d3}
+</style></head><body>
+<select id="inst" aria-label="Instrument"></select>
+<div id="strings"></div>
+<div id="note">–</div>
+<div id="info">Start tippen, dann einen Ton spielen</div>
+<div id="bar"><div id="mid"></div><div id="needle"></div></div>
+<button id="start">Start</button>
+<p><label>Mikro-Empfindlichkeit<br><input id="sens" type="range" min="1" max="10" value="6"></label><br><meter id="level" min="0" max="1" value="0"></meter></p>
+<p>Kammerton A = <input id="a4" type="number" inputmode="numeric" value="440" min="400" max="480"> Hz</p>
+<script>
+// YIN-Tonhöhenerkennung
+function detect(buf,rate,gate=0.008){
+  const W=4096,max=Math.min(Math.floor(rate/27),buf.length-W),min=Math.floor(rate/2000);
+  let rms=0;for(let i=0;i<W;i++)rms+=buf[i]*buf[i];
+  if(Math.sqrt(rms/W)<gate)return null;
+  const d=new Float32Array(max);let sum=0;d[0]=1;
+  for(let t=1;t<max;t++){let s=0;for(let i=0;i<W;i++){const x=buf[i]-buf[i+t];s+=x*x}
+    sum+=s;d[t]=sum?s*t/sum:1}
+  for(let t=min;t<max-1;t++){
+    if(d[t]<0.15){while(t+1<max-1&&d[t+1]<d[t])t++;
+      const a=d[t-1],b=d[t],c=d[t+1],p=a-2*b+c;
+      return rate/(t+(p?(a-c)/(2*p):0))}
+  }
+  return null;
+}
+const N=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','H'];
+const $=id=>document.getElementById(id);
+const I={'Alle Töne (automatisch)':[],'Gitarre':[40,45,50,55,59,64],'Ukulele (C-Stimmung)':[67,60,64,69],'E-Bass (4 Saiten)':[28,33,38,43],'Violine':[55,62,69,76],'Bratsche':[48,55,62,69],'Cello':[36,43,50,57],'Kontrabass':[28,33,38,43],'Mandoline':[55,62,69,76]};
+const name=m=>N[m%12]+(Math.floor(m/12)-1);
+let target=null;
+for(const k in I)$('inst').add(new Option(k));
+$('inst').onchange=()=>{
+  target=null;document.body.className='';$('note').textContent='–';$('needle').style.left='50%';
+  const list=I[$('inst').value],n=list.length,box=$('strings');
+  if(!n){box.innerHTML='';return}
+  const x=i=>150+(i-(n-1)/2)*44,w=n*44+12;
+  box.innerHTML='<svg viewBox="0 0 300 200"><rect x="'+(150-w/2)+'" y="14" width="'+w+'" height="150" rx="6" fill="#4a2f1b"/><rect x="'+(150-w/2)+'" y="14" width="'+w+'" height="7" fill="#eee"/>'+
+    [55,95,135].map(y=>'<rect x="'+(150-w/2)+'" y="'+y+'" width="'+w+'" height="2" fill="#999"/>').join('')+
+    list.map((m,i)=>{const t=1.5+(Math.max(...list)-m)/(Math.max(...list)-Math.min(...list))*3.5;
+      return '<g role="button" aria-label="Saite '+name(m)+'"><rect x="'+(x(i)-22)+'" y="0" width="44" height="200" fill="transparent"/><line x1="'+x(i)+'" y1="14" x2="'+x(i)+'" y2="166" stroke-width="'+t+'"/><circle cx="'+x(i)+'" cy="182" r="17"/><text x="'+x(i)+'" y="187">'+name(m)+'</text></g>'}).join('')+'</svg><div style="width:100%;color:#aaa">Ansicht von vorne, Wirbel/Kopf oben</div>';
+  box.querySelectorAll('g').forEach((g,i)=>g.onclick=()=>{target=list[i];document.body.className='';$('note').textContent=name(target);$('needle').style.left='50%';
+    box.querySelectorAll('g').forEach(o=>o.classList.toggle('sel',o===g))});
+};
+$('start').onclick=async()=>{
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext,ctx=new AC();
+    ctx.resume();
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const an=ctx.createAnalyser();an.fftSize=8192;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf=new Float32Array(an.fftSize);
+    $('start').hidden=true;$('info').textContent='Ich höre zu …';
+    setInterval(()=>{
+      an.getFloatTimeDomainData(buf);
+      const gate=0.008*2**((5-$('sens').value)/1.5);
+      let p=0;for(let i=0;i<4096;i++)p+=buf[i]*buf[i];
+      $('level').value=Math.min(1,Math.sqrt(p/4096)/gate/4);
+      const f=detect(buf,ctx.sampleRate,gate);if(!f)return;
+      const a4=+$('a4').value||440,m=69+12*Math.log2(f/a4),r=target??Math.round(m),c=Math.round((m-r)*100);
+      $('note').textContent=name(r);
+      $('info').textContent=f.toFixed(1)+' Hz · '+(c>0?'+':'')+c+' Cent'+(Math.abs(c)<=5?' · passt':c<0?' · höher stimmen':' · tiefer stimmen');
+      $('needle').style.left=(50+Math.max(-50,Math.min(50,c)))+'%';
+      document.body.className=Math.abs(c)<=5?'ok':'';
+    },100);
+  }catch(e){$('info').textContent='Kein Mikrofonzugriff: die Seite braucht HTTPS und deine Erlaubnis.'}
+};
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+</script></body></html>
